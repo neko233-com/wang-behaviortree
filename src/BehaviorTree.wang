@@ -1,0 +1,138 @@
+// Flat construction templates; each Runner owns its runtime state and blackboard.
+pub class Node {
+    Kind: string;
+    Name: string;
+    Children: List<int32>;
+    Key: string;
+    Value: string;
+    WaitTicks: int32;
+}
+
+pub class Tree {
+    Nodes: List<Node>;
+
+    fn Add(kind: string, name: string, children: [int32], key: string, value: string, ticks: int32) -> int32 {
+        const next: int32 = self.Nodes.Len();
+        const refs: List<int32> = List.New();
+        var i: int32 = 0;
+        while (i < children.Len()) {
+            if (children[i] < 0 || children[i] >= next) { return -1; }
+            refs.Push(children[i]);
+            i += 1;
+        }
+        self.Nodes.Push(new Node { Kind:kind, Name:name, Children:refs, Key:key, Value:value, WaitTicks:ticks });
+        return next;
+    }
+    pub fn Wait(ticks:int32)->int32 { return self.Add("wait","",[],"","",ticks); }
+    pub fn Condition(key:string, expected:string)->int32 { return self.Add("condition","",[],key,expected,0); }
+    pub fn SetValue(key:string,value:string)->int32 { return self.Add("set","",[],key,value,0); }
+    pub fn IncValue(key:string)->int32 { return self.Add("inc","",[],key,"",0); }
+    pub fn Success()->int32 { return self.Add("success","",[],"","",0); }
+    pub fn Failure()->int32 { return self.Add("failure","",[],"","",0); }
+    pub fn Inverter(child:int32)->int32 { return self.Add("inverter","",[child],"","",0); }
+    pub fn Sequence(name:string,children:[int32])->int32 { return self.Add("sequence",name,children,"","",0); }
+    pub fn Selector(name:string,children:[int32])->int32 { return self.Add("selector",name,children,"","",0); }
+}
+
+pub fn NewTree()->Tree { return new Tree { Nodes:List.New() }; }
+
+class RunNode {
+    Spec: Node;
+    WaitCount: int32;
+    RunningIndex: int32;
+}
+
+pub class Runner {
+    Nodes: List<RunNode>;
+    Blackboard: Map<string,string>;
+    Root: int32;
+    pub fn Set(key:string,value:string) { self.Blackboard.Set(key,value); }
+    pub fn Has(key:string)->bool { return self.Blackboard.Has(key); }
+    pub fn Get(key:string)->string { if(self.Has(key)){return self.Blackboard.Get(key);}return ""; }
+
+    fn TickLeaf(index:int32)->string {
+        const n=self.Nodes.Get(index);
+        if(n.Spec.Kind=="success"){return "success";}
+        if(n.Spec.Kind=="failure"){return "failure";}
+        if(n.Spec.Kind=="wait"){
+            if(n.Spec.WaitTicks<=0){return "success";}
+            n.WaitCount+=1;
+            if(n.WaitCount>=n.Spec.WaitTicks){n.WaitCount=0;return "success";}
+            return "running";
+        }
+        if(n.Spec.Kind=="condition"){
+            if(self.Has(n.Spec.Key)&&self.Get(n.Spec.Key)==n.Spec.Value){return "success";}
+            return "failure";
+        }
+        if(n.Spec.Kind=="set"){self.Set(n.Spec.Key,n.Spec.Value);return "success";}
+        if(n.Spec.Kind=="inc"){
+            var v:int64=0;
+            if(self.Has(n.Spec.Key)){v=self.Get(n.Spec.Key).ToI64();}
+            if(v==9223372036854775807){return "failure";}
+            self.Set(n.Spec.Key,ToString(v+1));return "success";
+        }
+        return "failure";
+    }
+
+    fn TickNode(index:int32)->string {
+        if(index<0||index>=self.Nodes.Len()){return "failure";}
+        const n=self.Nodes.Get(index);
+        if(n.Spec.Kind=="sequence"||n.Spec.Kind=="selector"){
+            const sequence=n.Spec.Kind=="sequence";
+            var i:int32=n.RunningIndex;
+            while(i<n.Spec.Children.Len()){
+                const child=n.Spec.Children.Get(i);
+                if(child<0||child>=index){n.RunningIndex=0;return "failure";}
+                const st=self.TickNode(child);
+                if(st=="running"){n.RunningIndex=i;return "running";}
+                if((sequence&&st=="failure")||(!sequence&&st=="success")){n.RunningIndex=0;return st;}
+                i+=1;
+            }
+            n.RunningIndex=0;
+            if(sequence){return "success";}return "failure";
+        }
+        if(n.Spec.Kind=="inverter"){
+            if(n.Spec.Children.Len()!=1){return "failure";}
+            const child=n.Spec.Children.Get(0);
+            if(child<0||child>=index){return "failure";}
+            const st=self.TickNode(child);
+            if(st=="success"){return "failure";}
+            if(st=="failure"){return "success";}
+            return "running";
+        }
+        return self.TickLeaf(index);
+    }
+
+    pub fn Tick()->string { return self.TickNode(self.Root); }
+    pub fn Reset(){
+        var i:int32=0;
+        while(i<self.Nodes.Len()){
+            self.Nodes.Get(i).RunningIndex=0;
+            self.Nodes.Get(i).WaitCount=0;
+            i+=1;
+        }
+    }
+}
+
+pub fn NewRunner(tree:Tree,root:int32)->Runner{
+    const nodes:List<RunNode> = List.New();
+    const bb:Map<string,string> = Map.New();
+    var valid:bool=root>=0&&root<tree.Nodes.Len();
+    var i:int32=0;
+    while(i<tree.Nodes.Len()){
+        const spec=tree.Nodes.Get(i);
+        const children:List<int32> = List.New();
+        var j:int32=0;
+        while(j<spec.Children.Len()){
+            const child=spec.Children.Get(j);
+            if(child<0||child>=i){valid=false;}
+            children.Push(child);
+            j+=1;
+        }
+        nodes.Push(new RunNode { Spec:new Node {Kind:spec.Kind,Name:spec.Name,Children:children,Key:spec.Key,Value:spec.Value,WaitTicks:spec.WaitTicks},WaitCount:0,RunningIndex:0 });
+        i+=1;
+    }
+    var selected:int32=-1;
+    if(valid){selected=root;}
+    return new Runner { Nodes:nodes,Blackboard:bb,Root:selected };
+}

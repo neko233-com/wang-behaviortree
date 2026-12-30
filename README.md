@@ -6,13 +6,14 @@ Behavior tree runtime with blackboard.
 
 ## APIs
 
-- Nodes: `Sequence`, `Selector`, `Inverter`, `Condition`, `SetValue`, `IncValue`, `Wait`, `Success`, `Failure`
-- `Tick` returns `success`/`failure`/`running`; `running` resumes from saved child index
-- `Reset` clears running state
+- `tree = BehaviorTree.NewTree()`; node builder methods return indices (only earlier child IDs accepted). Nodes: `Sequence`, `Selector`, `Inverter`, `Condition`, `SetValue`, `IncValue`, `Wait`, `Success`, `Failure`
+- `runner = BehaviorTree.NewRunner(tree, rootId)`; runner owns an independent flat snapshot and blackboard, with `Set`, `Get`, `Has`.
+- `runner.Tick()` returns `success`/`failure`/`running`; `running` resumes from saved child index
+- `runner.Reset()` clears running state
 
 ## Test
 
 ```bash
-wang test libraries/wang-behaviortree/tests/*.test.wang
-wang test --native libraries/wang-behaviortree/tests/*.test.wang
+CWANG=0 wang test tests/*.test.wang
+CWANG=0 wang test --native tests/*.test.wang
 ```

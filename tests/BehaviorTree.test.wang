@@ -1,34 +1,49 @@
-import "../src/lib.wang" as bt;
+import "../src/BehaviorTree.wang" as BehaviorTree;
 
 @Test
 fn sequence_selector_and_blackboard(){
-    let bb: Map<string, string> = Map.New();
-    bb.Set("hp", "ok");
-    bb.Set("enemy", "none");
-    let patrol = bt.Sequence("patrol", [bt.IncValue("steps"), bt.SetValue("state", "patrol")]);
-    let attack = bt.Sequence("attack", [bt.Condition("enemy", "near"), bt.SetValue("state", "attack")]);
-    let root = bt.Sequence("root", [bt.Condition("hp", "ok"), bt.Selector("act", [attack, patrol])]);
-    AssertEq(bt.Tick(root, bb), "success");
-    AssertEq(bb.Get("state"), "patrol");
-    AssertEq(bb.Get("steps"), "1");
-    bb.Set("enemy", "near");
-    AssertEq(bt.Tick(root, bb), "success");
-    AssertEq(bb.Get("state"), "attack");
-    AssertEq(bb.Get("steps"), "1");
-    AssertEq(bt.Tick(bt.Inverter(bt.Success()), bb), "failure");
-    AssertEq(bt.Tick(bt.Inverter(bt.Failure()), bb), "success");
+    const tree=BehaviorTree.NewTree();
+    const steps=tree.IncValue("steps");
+    const patrolState=tree.SetValue("state","patrol");
+    const patrol=tree.Sequence("patrol",[steps,patrolState]);
+    const near=tree.Condition("enemy","near");
+    const attackState=tree.SetValue("state","attack");
+    const attack=tree.Sequence("attack",[near,attackState]);
+    const hp=tree.Condition("hp","ok");
+    const act=tree.Selector("act",[attack,patrol]);
+    const root=tree.Sequence("root",[hp,act]);
+    const runner=BehaviorTree.NewRunner(tree,root);
+    runner.Set("hp","ok");runner.Set("enemy","none");
+    AssertEq(runner.Tick(),"success");
+    AssertEq(runner.Get("state"),"patrol");
+    AssertEq(runner.Get("steps"),"1");
+    runner.Set("enemy","near");
+    AssertEq(runner.Tick(),"success");
+    AssertEq(runner.Get("state"),"attack");
+    AssertEq(runner.Get("steps"),"1");
+    const success=tree.Success();
+    const failure=tree.Failure();
+    const inv1=tree.Inverter(success);
+    const inv2=tree.Inverter(failure);
+    const first=BehaviorTree.NewRunner(tree,inv1);
+    const second=BehaviorTree.NewRunner(tree,inv2);
+    AssertEq(first.Tick(),"failure");AssertEq(second.Tick(),"success");
 }
-
 @Test
-fn wait_resumes_across_ticks(){
-    let bb: Map<string, string> = Map.New();
-    let root = bt.Sequence("s", [bt.SetValue("a", "1"), bt.Wait(2), bt.SetValue("b", "2")]);
-    AssertEq(bt.Tick(root, bb), "running");
-    Assert(!bb.Has("b"));
-    AssertEq(bt.Tick(root, bb), "success");
-    AssertEq(bb.Get("a"), "1");
-    AssertEq(bb.Get("b"), "2");
-    AssertEq(bt.Tick(root, bb), "running");
-    bt.Reset(root);
-    AssertEq(root.RunningIndex, 0);
+fn independent_wait_reset_and_invalid_child(){
+    const tree=BehaviorTree.NewTree();
+    const a=tree.SetValue("a","1");
+    const wait=tree.Wait(2);
+    const b=tree.SetValue("b","2");
+    const root=tree.Sequence("s",[a,wait,b]);
+    const first=BehaviorTree.NewRunner(tree,root);
+    const second=BehaviorTree.NewRunner(tree,root);
+    AssertEq(first.Tick(),"running");Assert(!first.Has("b"));
+    AssertEq(first.Tick(),"success");AssertEq(first.Get("b"),"2");
+    AssertEq(second.Tick(),"running");Assert(!second.Has("b"));
+    second.Reset();
+    AssertEq(second.Tick(),"running");AssertEq(second.Tick(),"success");
+    AssertEq(tree.Inverter(999),-1);
+    const invalid=BehaviorTree.NewRunner(tree,999);
+    AssertEq(invalid.Tick(),"failure");
 }
